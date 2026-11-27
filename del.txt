@@ -86,6 +86,23 @@ jobs:
           -backend-config="bucket=${{ vars.GCP_TF_STATE_BUCKET }}"
           -backend-config="prefix=${{ vars.USERNAME }}/gcp/${{ env.ENV }}"
 
+      # Cloud SQL refuses to drop the user/database while tables exist or connections are open.
+      # Deleting the instance removes them anyway, so Terraform forgets them and deletes only the instance.
+      - name: Skip Cloud SQL user and database (deleted with the instance)
+        if: matrix.cloud == 'gcp'
+        run: |
+          terraform state rm google_sql_user.orders || true
+          terraform state rm google_sql_database.orders || true
+
+      # The org attaches its own Deny* policies to every role and denies iam:DetachRolePolicy,
+      # so our CI role cannot delete IAM roles. Terraform forgets them; the trainer/org removes them.
+      - name: Skip IAM roles (org does not allow us to delete them)
+        if: matrix.cloud == 'aws'
+        run: |
+          for r in $(terraform state list | grep '^aws_iam_role\.' || true); do
+            echo "forget $r"; terraform state rm "$r"
+          done
+
       - name: Destroy
         run: terraform destroy -input=false -auto-approve -no-color -lock-timeout=5m
 
